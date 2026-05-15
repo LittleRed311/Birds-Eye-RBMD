@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=600, height=600, initial-scale=1.0, user-scalable=no">
+  <title>Birds-Eye</title>
+  <link rel="icon" href="favicon.png" type="image/png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <style>
+    /* Meta wearables best practices: Pure black background, 600x600 viewport, high contrast */
+    body {
+      width: 600px;
+      height: 600px;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #000000;
+      color: #ffffff;
+      font-family: 'Inter', -apple-system, sans-serif;
+      user-select: none;
+      position: relative;
+    }
+
+    /* Screens */
+    .screen {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 600px;
+      height: 600px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      background-color: rgba(0, 0, 0, 0.85);
+      text-align: center;
+    }
+    .hidden { display: none !important; }
+
+    /* Typography */
+    h1 {
+      font-size: 56px;
+      margin-bottom: 20px;
+      color: #00d4ff;
+      text-shadow: 0 0 20px rgba(0, 212, 255, 0.4);
+    }
+    p {
+      font-size: 24px;
+      color: #aaa;
+      max-width: 480px;
+      line-height: 1.5;
+      margin-bottom: 30px;
+    }
+
+    /* D-pad Focusable UI */
+    .focusable {
+      transition: all 150ms ease;
+      border: 2px solid transparent;
+      min-height: 88px;
+      background-color: #222;
+      color: #fff;
+      font-size: 28px;
+      padding: 0 50px;
+      border-radius: 44px;
+      cursor: pointer;
+      margin-top: 20px;
+    }
+    .focusable:focus, .focusable:hover {
+      outline: none;
+      border-color: #00d4ff;
+      box-shadow: 0 0 20px rgba(0, 212, 255, 0.5);
+      background-color: #333;
+    }
+
+    /* Game UI Overlay */
+    #hud {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      right: 20px;
+      display: flex;
+      justify-content: space-between;
+      z-index: 50;
+      pointer-events: none;
+    }
+    .score-text {
+      font-size: 28px;
+      font-weight: bold;
+      color: #fff;
+      text-shadow: 0 2px 4px #000;
+    }
+    #score-val { color: #00d4ff; }
+    #high-score-val { color: #FFD23F; }
+
+    /* Game World */
+    #game-container {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 600px;
+      height: 600px;
+      overflow: hidden;
+      z-index: 10;
+    }
+    
+    .bird {
+      position: absolute;
+      width: 50px;
+      height: 50px;
+      font-size: 50px;
+      line-height: 50px;
+      text-align: center;
+      transition: transform 0.1s ease;
+      z-index: 30;
+      /* Emoji centers its content */
+    }
+
+    .obstacle {
+      position: absolute;
+      font-size: 40px;
+      line-height: 40px;
+      text-align: center;
+      z-index: 20;
+    }
+
+    .star {
+      position: absolute;
+      background-color: #fff;
+      border-radius: 50%;
+      z-index: 5;
+      opacity: 0.5;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Heads Up Display -->
+  <div id="hud" class="hidden">
+    <div class="score-text">Dist: <span id="score-val">0</span>m</div>
+    <div class="score-text">High: <span id="high-score-val">0</span>m</div>
+  </div>
+
+  <!-- Game Canvas -->
+  <div id="game-container">
+    <div id="bird" class="bird hidden">🦅</div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-screen" class="screen">
+    <h1>Birds-Eye</h1>
+    <p>Fly forward and dodge the obstacles!<br>Use the D-pad (Arrows) to steer.</p>
+    <button id="btn-start" class="focusable">Play</button>
+  </div>
+
+  <!-- Game Over Screen -->
+  <div id="game-over-screen" class="screen hidden">
+    <h1 style="color: #FF6B35;">CRASHED!</h1>
+    <p>You flew <strong id="final-score" style="color: #fff;">0</strong> meters.</p>
+    <p id="new-high-score-msg" class="hidden" style="color: #FFD23F; font-weight: bold;">New High Score!</p>
+    <button id="btn-restart" class="focusable">Play Again</button>
+  </div>
+
+  <script>
+    // Constants & Config
+    const GAME_W = 600;
+    const GAME_H = 600;
+    const BIRD_SIZE = 40; // hitbox roughly
+    const OBSTACLE_TYPES = ['☁️', '🎈', '✈️', '🦅', '⚡', '🛸', '🛰️'];
+    const STAR_SPEED = 2;
+
+    const DPAD = {
+      UP: 'ArrowUp',
+      DOWN: 'ArrowDown',
+      LEFT: 'ArrowLeft',
+      RIGHT: 'ArrowRight',
+      SELECT: 'Enter',
+      BACK: 'Escape',
+    };
+
+    // State
+    let isPlaying = false;
+    let distance = 0;
+    let highScore = localStorage.getItem('birdseye_highscore') || 0;
+    let speed = 5; // Forward speed (affects obstacle speed)
+    let obstacles = [];
+    let stars = [];
+    let lastTime = 0;
+    let animationId = null;
+
+    // Bird state
+    let birdX = 100;
+    let birdY = GAME_H / 2;
+    let birdVelX = 0;
+    let birdVelY = 0;
+    let birdSpeed = 7;
+    let keys = {};
+
+    // DOM Elements
+    const birdEl = document.getElementById('bird');
+    const container = document.getElementById('game-container');
+    const hud = document.getElementById('hud');
+    const scoreVal = document.getElementById('score-val');
+    const highScoreVal = document.getElementById('high-score-val');
+    const startScreen = document.getElementById('start-screen');
+    const gameOverScreen = document.getElementById('game-over-screen');
+    const finalScore = document.getElementById('final-score');
+    const newHighScoreMsg = document.getElementById('new-high-score-msg');
+    const btnStart = document.getElementById('btn-start');
+    const btnRestart = document.getElementById('btn-restart');
+
+    highScoreVal.textContent = highScore;
+
+    // Initialize UI / D-Pad
+    function initDPad() {
+      document.addEventListener('keydown', (e) => {
+        keys[e.key] = true;
+        if (e.key === DPAD.SELECT && !isPlaying) {
+          if (document.activeElement && document.activeElement.classList.contains('focusable')) {
+            document.activeElement.click();
+          }
+        }
+      });
+      document.addEventListener('keyup', (e) => {
+        keys[e.key] = false;
+      });
+      btnStart.focus();
+    }
+
+    // Input Handling
+    function updateBirdMovement() {
+      if (!isPlaying) return;
+      
+      // Reset velocity
+      birdVelX = 0;
+      birdVelY = 0;
+      
+      if (keys[DPAD.UP]) birdVelY = -birdSpeed;
+      if (keys[DPAD.DOWN]) birdVelY = birdSpeed;
+      if (keys[DPAD.LEFT]) birdVelX = -birdSpeed;
+      if (keys[DPAD.RIGHT]) birdVelX = birdSpeed;
+      
+      birdX += birdVelX;
+      birdY += birdVelY;
+      
+      // Clamp to screen
+      birdX = Math.max(0, Math.min(GAME_W - BIRD_SIZE, birdX));
+      birdY = Math.max(0, Math.min(GAME_H - BIRD_SIZE, birdY));
+      
+      // Update DOM
+      birdEl.style.left = birdX + 'px';
+      birdEl.style.top = birdY + 'px';
+
+      // Tilt effect
+      let tilt = 0;
+      if (birdVelY < 0) tilt = -15;
+      if (birdVelY > 0) tilt = 15;
+      birdEl.style.transform = `rotate(${tilt}deg)`;
+    }
+
+    // Obstacles
+    function spawnObstacle() {
+      const el = document.createElement('div');
+      el.className = 'obstacle';
+      
+      // Random obstacle type
+      const emoji = OBSTACLE_TYPES[Math.floor(Math.random() * OBSTACLE_TYPES.length)];
+      el.textContent = emoji;
+      
+      // Sizing variation
+      const size = Math.random() * 30 + 30; // 30px to 60px
+      el.style.fontSize = size + 'px';
+      el.style.width = size + 'px';
+      el.style.height = size + 'px';
+      el.style.lineHeight = size + 'px';
+
+      const obs = {
+        el: el,
+        x: GAME_W + 50,
+        y: Math.random() * (GAME_H - size),
+        size: size,
+        speed: speed + (Math.random() * 4 - 2) // slight variation in speed
+      };
+      
+      obstacles.push(obs);
+      container.appendChild(el);
+    }
+
+    function updateObstacles() {
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        let obs = obstacles[i];
+        obs.x -= obs.speed;
+        obs.el.style.left = obs.x + 'px';
+        obs.el.style.top = obs.y + 'px';
+        
+        // Check collision (simple AABB with small inset for fairness)
+        let inset = 10;
+        if (
+          birdX + inset < obs.x + obs.size - inset &&
+          birdX + BIRD_SIZE - inset > obs.x + inset &&
+          birdY + inset < obs.y + obs.size - inset &&
+          birdY + BIRD_SIZE - inset > obs.y + inset
+        ) {
+          gameOver();
+        }
+
+        // Remove off-screen
+        if (obs.x < -100) {
+          obs.el.remove();
+          obstacles.splice(i, 1);
+        }
+      }
+
+      // Dynamic spawning based on speed/score
+      if (Math.random() < 0.02 + (speed * 0.002)) {
+        spawnObstacle();
+      }
+    }
+
+    // Parallax background (stars/dust passing by)
+    function initStars() {
+      for(let i=0; i<30; i++) {
+        spawnStar(Math.random() * GAME_W);
+      }
+    }
+
+    function spawnStar(startX) {
+      const el = document.createElement('div');
+      el.className = 'star';
+      const size = Math.random() * 3 + 1;
+      el.style.width = size + 'px';
+      el.style.height = size + 'px';
+      
+      const star = {
+        el: el,
+        x: startX || GAME_W + 10,
+        y: Math.random() * GAME_H,
+        speed: Math.random() * 2 + 1
+      };
+      stars.push(star);
+      container.appendChild(el);
+    }
+
+    function updateStars() {
+      for (let i = stars.length - 1; i >= 0; i--) {
+        let star = stars[i];
+        star.x -= star.speed * (speed * 0.2); // scale with game speed
+        star.el.style.left = star.x + 'px';
+        star.el.style.top = star.y + 'px';
+
+        if (star.x < -10) {
+          star.el.remove();
+          stars.splice(i, 1);
+          spawnStar();
+        }
+      }
+    }
+
+    // Game Loop
+    function loop(timestamp) {
+      if (!isPlaying) return;
+
+      // Increase distance and speed over time
+      distance += (speed * 0.1);
+      scoreVal.textContent = Math.floor(distance);
+      
+      // Speed increases slowly
+      if (speed < 15) {
+        speed += 0.002;
+      }
+
+      updateBirdMovement();
+      updateObstacles();
+      updateStars();
+
+      animationId = requestAnimationFrame(loop);
+    }
+
+    // Game State Management
+    function startGame() {
+      // Reset state
+      distance = 0;
+      speed = 6;
+      birdX = 100;
+      birdY = GAME_H / 2;
+      keys = {};
+      
+      // Clear entities
+      obstacles.forEach(o => o.el.remove());
+      obstacles = [];
+      stars.forEach(s => s.el.remove());
+      stars = [];
+
+      initStars();
+      
+      // UI
+      startScreen.classList.add('hidden');
+      gameOverScreen.classList.add('hidden');
+      hud.classList.remove('hidden');
+      birdEl.classList.remove('hidden');
+      newHighScoreMsg.classList.add('hidden');
+      
+      isPlaying = true;
+      animationId = requestAnimationFrame(loop);
+    }
+
+    function gameOver() {
+      isPlaying = false;
+      cancelAnimationFrame(animationId);
+      
+      const distFloor = Math.floor(distance);
+      finalScore.textContent = distFloor;
+      
+      if (distFloor > highScore) {
+        highScore = distFloor;
+        localStorage.setItem('birdseye_highscore', highScore);
+        highScoreVal.textContent = highScore;
+        newHighScoreMsg.classList.remove('hidden');
+      }
+
+      birdEl.classList.add('hidden');
+      hud.classList.add('hidden');
+      gameOverScreen.classList.remove('hidden');
+      btnRestart.focus();
+    }
+
+    // Listeners
+    btnStart.addEventListener('click', startGame);
+    btnRestart.addEventListener('click', startGame);
+
+    // Run setup
+    initDPad();
+
+  </script>
+</body>
+</html>
