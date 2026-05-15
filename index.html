@@ -214,15 +214,19 @@
     // Initialize UI / D-Pad
     function initDPad() {
       document.addEventListener('keydown', (e) => {
-        keys[e.key] = true;
-        if (e.key === DPAD.SELECT && !isPlaying) {
-          if (document.activeElement && document.activeElement.classList.contains('focusable')) {
-            document.activeElement.click();
+        if (!isPlaying) {
+          if (e.key === DPAD.SELECT) {
+            if (document.activeElement && document.activeElement.classList.contains('focusable')) {
+              document.activeElement.click();
+            }
           }
+        } else {
+          // Add momentum for responsive movement on discrete swipes or continuous holds
+          if (e.key === DPAD.UP) birdVelY -= 15;
+          if (e.key === DPAD.DOWN) birdVelY += 15;
+          if (e.key === DPAD.LEFT) birdVelX -= 15;
+          if (e.key === DPAD.RIGHT) birdVelX += 15;
         }
-      });
-      document.addEventListener('keyup', (e) => {
-        keys[e.key] = false;
       });
       btnStart.focus();
     }
@@ -231,17 +235,12 @@
     function updateBirdMovement() {
       if (!isPlaying) return;
       
-      // Reset velocity
-      birdVelX = 0;
-      birdVelY = 0;
-      
-      if (keys[DPAD.UP]) birdVelY = -birdSpeed;
-      if (keys[DPAD.DOWN]) birdVelY = birdSpeed;
-      if (keys[DPAD.LEFT]) birdVelX = -birdSpeed;
-      if (keys[DPAD.RIGHT]) birdVelX = birdSpeed;
-      
       birdX += birdVelX;
       birdY += birdVelY;
+      
+      // Friction
+      birdVelX *= 0.85;
+      birdVelY *= 0.85;
       
       // Clamp to screen
       birdX = Math.max(0, Math.min(GAME_W - BIRD_SIZE, birdX));
